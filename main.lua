@@ -1,29 +1,61 @@
--- Blox Fruits Hub v2.1 (Redz-style) — чистый main.lua без обёртки loadstring
+-- Импорт сервисов Roblox
 local Players = game:GetService("Players")
 local VirtualUser = game:GetService("VirtualUser")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local lp = Players.LocalPlayer
 
--- Таблица состояния переключателей и параметров
+-- Глобальная таблица состояний и параметров
 local S = {
-    AutoFarm = false, AutoLevel = false, AutoQuest = false, AutoBounty = false,
-    BossFarm = false, FruitSniper = false, Magnet = false,
-    FastAttack = false, AutoRaid = false, SeaEvents = false,
-    ESP = false, Fly = false, Noclip = false, AntiAFK = true,
-    Range = 90, Delay = 0.15, FruitRange = 500, FlySpeed = 65, WalkSpeed = 16,
+    AutoFarm = false,
+    AutoLevel = false,
+    AutoQuest = false,
+    AutoBounty = false,
+    BossFarm = false,
+    FruitSniper = false,
+    Magnet = false,
+    FastAttack = false,
+    AutoRaid = false,
+    SeaEvents = false,
+    AutoHaki = false,
+    AutoKen = false,
+    ESP = false,
+    ESPFruits = false,
+    Fly = false,
+    Noclip = false,
+    AntiAFK = true,
+    Range = 220,
+    Delay = 0.12,
+    FruitRange = 800,
+    FlySpeed = 85,
+    WalkSpeed = 16,
+    JumpPower = 50,
 }
 
 local Running = true
 local espList = {}
 local flyConn = nil
-local noclipConn = nil
+local activeTab = "Farm"
 
+-- Список точек фарма по умолчанию для 1-го и 2-го моря
+local FarmWaypoints = {
+    Vector3.new(1035, 16, 1425),
+    Vector3.new(1000, 16, 1400),
+    Vector3.new(-1145, 22, -745),
+    Vector3.new(-1450, 30, 50),
+    Vector3.new(-5150, 30, 4050),
+    Vector3.new(1200, 60, 6800),
+}
+
+local wpIndex = 1
+
+-- Логирование в консоль
 local function log(msg)
-    warn("[Hub] " .. tostring(msg))
+    warn("[Hub3] " .. tostring(msg))
 end
 
 -- Безопасное получение Humanoid и HumanoidRootPart
@@ -36,68 +68,110 @@ local function getChar()
     return hum, hrp
 end
 
--- Автоматическая экипировка оружия ближнего боя или любого Tool
-local function equipWeapon()
+-- Вызов серверных команд Blox Fruits через CommF_
+local function invokeComm(args)
+    local ok, res = pcall(function()
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        local comm = remotes and remotes:FindFirstChild("CommF_")
+        if comm then
+            return comm:InvokeServer(table.unpack(args))
+        end
+        return nil
+    end)
+    return ok and res or nil
+end
+
+-- Принудительная экипировка оружия/фрукта/стиля
+local function equipBestTool()
     local c = lp.Character
-    if not c then return false end
+    if not c then return nil end
     local hum = c:FindFirstChildOfClass("Humanoid")
+    if not hum then return nil end
+    local current = c:FindFirstChildOfClass("Tool")
+    if current then return current end
     local bp = lp:FindFirstChild("Backpack")
-    if not hum or not bp then return false end
+    if not bp then return nil end
     for _, t in ipairs(bp:GetChildren()) do
         if t:IsA("Tool") then
             local n = t.Name:lower()
             if n:find("sword") or n:find("cutlass") or n:find("saber")
-            or n:find("blade") or n:find("trident") or n:find("anchor") then
+            or n:find("blade") or n:find("trident") or n:find("anchor")
+            or n:find("katana") or n:find("bisento") then
                 hum:EquipTool(t)
-                return true
+                return t
             end
         end
     end
     for _, t in ipairs(bp:GetChildren()) do
         if t:IsA("Tool") then
             hum:EquipTool(t)
-            return true
+            return t
         end
     end
-    return false
+    return nil
 end
 
--- Активация ProximityPrompt совместимая с мобильными инжекторами
+-- Универсальный удар: активация Tool и эмуляция клика/кнопки для мобильных
+local function performAttack()
+    local c = lp.Character
+    if not c then return end
+    local tool = c:FindFirstChildOfClass("Tool") or equipBestTool()
+    if tool then
+        pcall(function() tool:Activate() end)
+    end
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:Button1Down(Vector2.new(0, 0))
+        VirtualUser:Button1Up(Vector2.new(0, 0))
+        VirtualUser:ClickButton1(Vector2.new(0.5, 0.5))
+    end)
+end
+
+-- Активация ProximityPrompt и Touch-подбора
 local function firePrompt(prompt)
+    if not prompt then return end
     pcall(function()
         prompt:InputHoldBegin()
         task.wait(0.08)
         prompt:InputHoldEnd()
     end)
-end
-
--- Симуляция клика через VirtualUser
-local function clickAttack()
     pcall(function()
-        VirtualUser:CaptureController()
-        VirtualUser:ClickButton1(Vector2.new(0.5, 0.5))
+        fireproximityprompt(prompt)
     end)
 end
 
--- Построение интерфейса в стиле Redz
+-- Проверка и активация Buso Haki
+local function toggleHaki()
+    local c = lp.Character
+    if not c then return end
+    local hasBuso = c:FindFirstChild("Buso") or c:FindFirstChild("HasBuso")
+    if hasBuso and hasBuso:IsA("BoolValue") and hasBuso.Value then return end
+    invokeComm({"Buso"})
+end
+
+-- Создание интерфейса
 local function buildGUI()
     local ok, cg = pcall(function() return game:GetService("CoreGui") end)
     local parent = (ok and cg) or lp:WaitForChild("PlayerGui")
 
+    local old = parent:FindFirstChild("BloxHubV3")
+    if old then old:Destroy() end
+
     local gui = Instance.new("ScreenGui")
-    gui.Name = "BloxHubV21"
+    gui.Name = "BloxHubV3"
     gui.ResetOnSpawn = false
     gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     gui.Parent = parent
 
     local PURPLE = Color3.fromRGB(138, 92, 245)
+    local RED = Color3.fromRGB(220, 55, 55)
     local BG = Color3.fromRGB(16, 15, 22)
     local BG2 = Color3.fromRGB(24, 22, 34)
     local FG = Color3.fromRGB(232, 230, 240)
 
     local main = Instance.new("Frame")
-    main.Size = UDim2.new(0, 540, 0, 390)
-    main.Position = UDim2.new(0.5, -270, 0.5, -195)
+    main.Size = UDim2.new(0, 560, 0, 400)
+    main.Position = UDim2.new(0.5, -280, 0.5, -200)
     main.BackgroundColor3 = BG
     main.BorderSizePixel = 0
     main.Parent = gui
@@ -106,8 +180,8 @@ local function buildGUI()
     corner.Parent = main
     local stroke = Instance.new("UIStroke")
     stroke.Color = PURPLE
-    stroke.Transparency = 0.6
-    stroke.Thickness = 1
+    stroke.Transparency = 0.5
+    stroke.Thickness = 1.5
     stroke.Parent = main
 
     local header = Instance.new("Frame")
@@ -123,7 +197,7 @@ local function buildGUI()
     logo.Size = UDim2.new(0, 160, 1, 0)
     logo.Position = UDim2.new(0, 16, 0, 0)
     logo.BackgroundTransparency = 1
-    logo.Text = "BLOX HUB"
+    logo.Text = "BLOX HUB v3"
     logo.TextColor3 = PURPLE
     logo.Font = Enum.Font.GothamBlack
     logo.TextSize = 17
@@ -131,47 +205,74 @@ local function buildGUI()
     logo.Parent = header
 
     local ver = Instance.new("TextLabel")
-    ver.Size = UDim2.new(0, 140, 1, 0)
-    ver.Position = UDim2.new(0, 145, 0, 0)
+    ver.Size = UDim2.new(0, 160, 1, 0)
+    ver.Position = UDim2.new(0, 150, 0, 0)
     ver.BackgroundTransparency = 1
-    ver.Text = "v2.1 mobile"
-    ver.TextColor3 = Color3.fromRGB(120, 115, 140)
+    ver.Text = "Full Redz Edition"
+    ver.TextColor3 = Color3.fromRGB(140, 135, 160)
     ver.Font = Enum.Font.Gotham
     ver.TextSize = 11
     ver.TextXAlignment = Enum.TextXAlignment.Left
     ver.Parent = header
 
-    local close = Instance.new("TextButton")
-    close.Size = UDim2.new(0, 42, 1, 0)
-    close.Position = UDim2.new(1, -42, 0, 0)
-    close.BackgroundTransparency = 1
-    close.Text = "x"
-    close.TextColor3 = FG
-    close.Font = Enum.Font.GothamBold
-    close.TextSize = 20
-    close.Parent = header
-    close.MouseButton1Click:Connect(function()
-        gui:Destroy()
+    local exitBtn = Instance.new("TextButton")
+    exitBtn.Size = UDim2.new(0, 68, 0, 26)
+    exitBtn.Position = UDim2.new(1, -114, 0.5, -13)
+    exitBtn.BackgroundColor3 = RED
+    exitBtn.BorderSizePixel = 0
+    exitBtn.Text = "ВЫХОД"
+    exitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    exitBtn.Font = Enum.Font.GothamBold
+    exitBtn.TextSize = 11
+    exitBtn.Parent = header
+    local ec = Instance.new("UICorner")
+    ec.CornerRadius = UDim.new(0, 6)
+    ec.Parent = exitBtn
+
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 38, 1, 0)
+    closeBtn.Position = UDim2.new(1, -38, 0, 0)
+    closeBtn.BackgroundTransparency = 1
+    closeBtn.Text = "x"
+    closeBtn.TextColor3 = FG
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.TextSize = 20
+    closeBtn.Parent = header
+
+    local function shutdownFull()
         Running = false
         if flyConn then flyConn:Disconnect() flyConn = nil end
-        if noclipConn then noclipConn:Disconnect() noclipConn = nil end
-    end)
+        for _, b in pairs(espList) do
+            if b and b.Parent then b:Destroy() end
+        end
+        espList = {}
+        local hum, hrp = getChar()
+        if hum then
+            hum.WalkSpeed = 16
+            hum.JumpPower = 50
+        end
+        if hrp then hrp.Velocity = Vector3.new(0, 0, 0) end
+        gui:Destroy()
+        log("FULL EXIT")
+    end
+
+    exitBtn.MouseButton1Click:Connect(shutdownFull)
+    closeBtn.MouseButton1Click:Connect(shutdownFull)
 
     local sidebar = Instance.new("Frame")
-    sidebar.Size = UDim2.new(0, 130, 1, -42)
+    sidebar.Size = UDim2.new(0, 128, 1, -42)
     sidebar.Position = UDim2.new(0, 0, 0, 42)
     sidebar.BackgroundColor3 = BG2
     sidebar.BorderSizePixel = 0
     sidebar.Parent = main
 
     local content = Instance.new("Frame")
-    content.Size = UDim2.new(1, -130, 1, -42)
-    content.Position = UDim2.new(0, 130, 0, 42)
+    content.Size = UDim2.new(1, -128, 1, -42)
+    content.Position = UDim2.new(0, 128, 0, 42)
     content.BackgroundColor3 = BG
     content.BorderSizePixel = 0
     content.Parent = main
 
-    -- Перетаскивание окна мышью и пальцем
     local drag, dStart, sPos = false, nil, nil
     header.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -192,13 +293,16 @@ local function buildGUI()
 
     local tabNames = {"Farm", "Combat", "Fruit", "TP", "Misc"}
     local pages = {}
-    local curTab = nil
     local tabButtons = {}
 
     local function selectTab(n)
-        if curTab and pages[curTab] then pages[curTab].Visible = false end
-        curTab = n
-        if pages[n] then pages[n].Visible = true end
+        for name, p in pairs(pages) do
+            p.Visible = (name == n)
+        end
+        for name, b in pairs(tabButtons) do
+            b.BackgroundColor3 = (name == n) and PURPLE or BG
+        end
+        activeTab = n
     end
 
     for i, name in ipairs(tabNames) do
@@ -217,13 +321,7 @@ local function buildGUI()
         tbc.CornerRadius = UDim.new(0, 6)
         tbc.Parent = tb
         tabButtons[name] = tb
-        tb.MouseButton1Click:Connect(function()
-            selectTab(name)
-            for _, btn in pairs(tabButtons) do
-                btn.BackgroundColor3 = BG
-            end
-            tb.BackgroundColor3 = PURPLE
-        end)
+        tb.MouseButton1Click:Connect(function() selectTab(name) end)
 
         local page = Instance.new("ScrollingFrame")
         page.Size = UDim2.new(1, -16, 1, -16)
@@ -393,23 +491,25 @@ local function buildGUI()
     end
 
     -- Вкладка Farm
-    addToggle(pages["Farm"], "Auto Farm", "AutoFarm")
-    addToggle(pages["Farm"], "Auto Level", "AutoLevel")
-    addToggle(pages["Farm"], "Auto Quest", "AutoQuest")
-    addToggle(pages["Farm"], "Auto Bounty", "AutoBounty")
-    addToggle(pages["Farm"], "Boss Farm", "BossFarm")
-    addSlider(pages["Farm"], "Farm Range", "Range", 30, 250, 5)
-    addSlider(pages["Farm"], "Attack Delay", "Delay", 0.05, 0.60, 0.05)
+    addToggle(pages["Farm"], "Auto Farm (с обходом точек)", "AutoFarm")
+    addToggle(pages["Farm"], "Auto Level (быстрая прокачка)", "AutoLevel")
+    addToggle(pages["Farm"], "Auto Quest (автоквест)", "AutoQuest")
+    addToggle(pages["Farm"], "Auto Bounty (охота)", "AutoBounty")
+    addToggle(pages["Farm"], "Boss Farm (боссы)", "BossFarm")
+    addSlider(pages["Farm"], "Farm Range", "Range", 50, 500, 10)
+    addSlider(pages["Farm"], "Attack Delay", "Delay", 0.04, 0.50, 0.02)
 
     -- Вкладка Combat
-    addToggle(pages["Combat"], "Fast Attack", "FastAttack")
-    addToggle(pages["Combat"], "Auto Raid", "AutoRaid")
-    addToggle(pages["Combat"], "Sea Events", "SeaEvents")
+    addToggle(pages["Combat"], "Fast Attack (мгновенный удар)", "FastAttack")
+    addToggle(pages["Combat"], "Auto Buso Haki", "AutoHaki")
+    addToggle(pages["Combat"], "Auto Ken Haki", "AutoKen")
+    addToggle(pages["Combat"], "Auto Raid (рейды)", "AutoRaid")
+    addToggle(pages["Combat"], "Sea Events (морские ивенты)", "SeaEvents")
 
     -- Вкладка Fruit
-    addToggle(pages["Fruit"], "Fruit Sniper", "FruitSniper")
-    addToggle(pages["Fruit"], "Magnet (Fruits)", "Magnet")
-    addSlider(pages["Fruit"], "Fruit Range", "FruitRange", 100, 1500, 50)
+    addToggle(pages["Fruit"], "Fruit Sniper (кража фруктов)", "FruitSniper")
+    addToggle(pages["Fruit"], "Magnet (магнит фруктов)", "Magnet")
+    addSlider(pages["Fruit"], "Fruit Range", "FruitRange", 100, 2500, 50)
 
     -- Вкладка TP
     local tpList = {
@@ -420,6 +520,7 @@ local function buildGUI()
         {"Ice Castle", Vector3.new(1200, 60, 6800)},
         {"Colosseum", Vector3.new(-1650, 35, -1000)},
         {"Cursed Ship", Vector3.new(915, 30, 14200)},
+        {"Cafe (2 Sea)", Vector3.new(-250, 25, -320)},
     }
     for _, p in ipairs(tpList) do
         addButton(pages["TP"], p[1], function()
@@ -429,8 +530,9 @@ local function buildGUI()
     end
 
     -- Вкладка Misc
-    addToggle(pages["Misc"], "ESP", "ESP")
-    addToggle(pages["Misc"], "Fly (WASD/Space/Ctrl)", "Fly", function(state)
+    addToggle(pages["Misc"], "ESP Enemies & Bosses", "ESP")
+    addToggle(pages["Misc"], "ESP Fruits", "ESPFruits")
+    addToggle(pages["Misc"], "Fly (WASD + Space/Ctrl)", "Fly", function(state)
         if flyConn then flyConn:Disconnect() flyConn = nil end
         if state then
             flyConn = RunService.Heartbeat:Connect(function()
@@ -460,23 +562,19 @@ local function buildGUI()
             if hrp then hrp.Velocity = Vector3.new(0, 0, 0) end
         end
     end)
-    addToggle(pages["Misc"], "Noclip", "Noclip")
-    addToggle(pages["Misc"], "Anti AFK", "AntiAFK")
-    addSlider(pages["Misc"], "Walk Speed", "WalkSpeed", 16, 200, 4)
+    addToggle(pages["Misc"], "Noclip (проход сквозь стены)", "Noclip")
+    addToggle(pages["Misc"], "Anti AFK (анти-вылет)", "AntiAFK")
+    addSlider(pages["Misc"], "Walk Speed", "WalkSpeed", 16, 250, 4)
+    addSlider(pages["Misc"], "Jump Power", "JumpPower", 50, 300, 10)
+    addButton(pages["Misc"], "FULL EXIT (полный выход)", shutdownFull)
 
-    tabButtons["Farm"].BackgroundColor3 = PURPLE
     selectTab("Farm")
     return gui
 end
 
-local guiOk, guiErr = pcall(buildGUI)
-if not guiOk then
-    log("GUI error: " .. tostring(guiErr))
-else
-    log("GUI ok")
-end
+buildGUI()
 
--- Процесс Anti AFK по событию Idled
+-- Цикл Anti AFK
 lp.Idled:Connect(function()
     if S.AntiAFK then
         pcall(function()
@@ -486,16 +584,17 @@ lp.Idled:Connect(function()
     end
 end)
 
--- Цикл WalkSpeed
+-- Цикл WalkSpeed и JumpPower
 task.spawn(function()
     while Running do
         pcall(function()
             local hum = getChar()
-            if hum and hum.WalkSpeed ~= S.WalkSpeed then
-                hum.WalkSpeed = S.WalkSpeed
+            if hum then
+                if hum.WalkSpeed ~= S.WalkSpeed then hum.WalkSpeed = S.WalkSpeed end
+                if hum.JumpPower ~= S.JumpPower then hum.JumpPower = S.JumpPower end
             end
         end)
-        task.wait(0.5)
+        task.wait(0.3)
     end
 end)
 
@@ -512,11 +611,30 @@ task.spawn(function()
                 end
             end
         end)
-        task.wait(0.15)
+        task.wait(0.12)
     end
 end)
 
--- Основной цикл Auto Farm / Level / Bounty / Boss
+-- Цикл Auto Haki
+task.spawn(function()
+    while Running do
+        pcall(function()
+            if S.AutoHaki then toggleHaki() end
+            if S.AutoKen then
+                local c = lp.Character
+                if c then
+                    local ken = c:FindFirstChild("Ken") or c:FindFirstChild("KenPo")
+                    if ken and ken:IsA("BoolValue") and not ken.Value then
+                        invokeComm({"Ken"})
+                    end
+                end
+            end
+        end)
+        task.wait(1.5)
+    end
+end)
+
+-- Основной цикл Auto Farm, Auto Level, Auto Bounty, Boss Farm
 task.spawn(function()
     while Running do
         pcall(function()
@@ -527,27 +645,41 @@ task.spawn(function()
                     if S.BossFarm then
                         container = Workspace:FindFirstChild("Bosses") or container
                     end
+                    local best, bd = nil, S.Range
                     if container then
-                        local best, bd = nil, S.Range
                         for _, e in ipairs(container:GetChildren()) do
                             local hum = e:FindFirstChildOfClass("Humanoid")
                             local root = e:FindFirstChild("HumanoidRootPart")
                             if hum and root and hum.Health > 0 then
-                                local d = (hrp.Position - root.Position).Magnitude
-                                if d < bd then
-                                    best, bd = e, d
+                                if S.BossFarm then
+                                    local nm = e.Name:lower()
+                                    if nm:find("boss") or nm:find("gorilla") or nm:find("bobby")
+                                    or nm:find("brute") or nm:find("king") or nm:find("rainbow")
+                                    or nm:find("stoned") or nm:find("tashi") or nm:find("swan") then
+                                        local d = (hrp.Position - root.Position).Magnitude
+                                        if d < bd then best, bd = e, d end
+                                    end
+                                else
+                                    local d = (hrp.Position - root.Position).Magnitude
+                                    if d < bd then best, bd = e, d end
                                 end
                             end
                         end
-                        if best then
-                            local root = best:FindFirstChild("HumanoidRootPart")
-                            if root then
-                                equipWeapon()
-                                hrp.CFrame = CFrame.new(root.Position + Vector3.new(0, 4, 0), root.Position)
-                                task.wait(0.05)
-                                clickAttack()
-                            end
+                    end
+
+                    if best then
+                        local root = best:FindFirstChild("HumanoidRootPart")
+                        if root then
+                            equipBestTool()
+                            hrp.CFrame = CFrame.new(root.Position + Vector3.new(0, 4, 0), root.Position)
+                            task.wait(0.04)
+                            performAttack()
                         end
+                    elseif S.AutoFarm or S.AutoLevel then
+                        local targetPos = FarmWaypoints[wpIndex]
+                        hrp.CFrame = CFrame.new(targetPos)
+                        wpIndex = (wpIndex % #FarmWaypoints) + 1
+                        task.wait(0.25)
                     end
                 end
             end
@@ -562,14 +694,16 @@ task.spawn(function()
         pcall(function()
             if S.FastAttack then
                 local _, hrp = getChar()
-                if hrp then clickAttack() end
+                if hrp then
+                    performAttack()
+                end
             end
         end)
-        task.wait(0.04)
+        task.wait(0.03)
     end
 end)
 
--- Цикл Fruit Sniper / Magnet
+-- Цикл Fruit Sniper и Magnet
 task.spawn(function()
     while Running do
         pcall(function()
@@ -588,6 +722,7 @@ task.spawn(function()
                                         task.wait(0.08)
                                     end
                                     local pr = h:FindFirstChildWhichIsA("ProximityPrompt", true)
+                                    or f:FindFirstChildWhichIsA("ProximityPrompt", true)
                                     if pr then firePrompt(pr) end
                                     task.wait(0.2)
                                     break
@@ -598,7 +733,7 @@ task.spawn(function()
                 end
             end
         end)
-        task.wait(0.4)
+        task.wait(0.35)
     end
 end)
 
@@ -625,7 +760,7 @@ task.spawn(function()
                 end
             end
         end)
-        task.wait(3)
+        task.wait(2.5)
     end
 end)
 
@@ -643,7 +778,7 @@ task.spawn(function()
                             local root = b:FindFirstChild("HumanoidRootPart")
                             if hum and root and hum.Health > 0 then
                                 hrp.CFrame = CFrame.new(root.Position + Vector3.new(0, 8, 0))
-                                clickAttack()
+                                performAttack()
                                 break
                             end
                         end
@@ -651,7 +786,7 @@ task.spawn(function()
                 end
             end
         end)
-        task.wait(0.5)
+        task.wait(0.4)
     end
 end)
 
@@ -672,11 +807,11 @@ task.spawn(function()
                 end
             end
         end)
-        task.wait(3)
+        task.wait(2.5)
     end
 end)
 
--- Цикл ESP
+-- Цикл ESP (враги, боссы, фрукты)
 task.spawn(function()
     while Running do
         pcall(function()
@@ -684,6 +819,8 @@ task.spawn(function()
                 if b and b.Parent then b:Destroy() end
             end
             espList = {}
+            local _, hrp = getChar()
+
             if S.ESP then
                 local en = Workspace:FindFirstChild("Enemies")
                 if en then
@@ -693,18 +830,47 @@ task.spawn(function()
                         if root and hum then
                             local bg = Instance.new("BillboardGui")
                             bg.Adornee = root
-                            bg.Size = UDim2.new(0, 110, 0, 26)
+                            bg.Size = UDim2.new(0, 120, 0, 28)
                             bg.StudsOffset = Vector3.new(0, 3, 0)
                             bg.AlwaysOnTop = true
                             bg.Parent = root
+                            local dist = hrp and math.floor((hrp.Position - root.Position).Magnitude) or 0
                             local lbl = Instance.new("TextLabel")
                             lbl.Size = UDim2.new(1, 0, 1, 0)
                             lbl.BackgroundTransparency = 1
-                            lbl.Text = e.Name .. " [" .. math.floor(hum.Health) .. "]"
+                            lbl.Text = e.Name .. " [" .. math.floor(hum.Health) .. "] " .. dist .. "m"
                             lbl.TextColor3 = Color3.new(1, 0.25, 0.25)
                             lbl.TextStrokeTransparency = 0
                             lbl.Font = Enum.Font.GothamBold
-                            lbl.TextSize = 12
+                            lbl.TextSize = 11
+                            lbl.Parent = bg
+                            table.insert(espList, bg)
+                        end
+                    end
+                end
+            end
+
+            if S.ESPFruits then
+                local fruits = Workspace:FindFirstChild("Fruits")
+                if fruits then
+                    for _, f in ipairs(fruits:GetChildren()) do
+                        local h = f:FindFirstChild("Handle")
+                        if h then
+                            local bg = Instance.new("BillboardGui")
+                            bg.Adornee = h
+                            bg.Size = UDim2.new(0, 130, 0, 26)
+                            bg.StudsOffset = Vector3.new(0, 2, 0)
+                            bg.AlwaysOnTop = true
+                            bg.Parent = h
+                            local dist = hrp and math.floor((hrp.Position - h.Position).Magnitude) or 0
+                            local lbl = Instance.new("TextLabel")
+                            lbl.Size = UDim2.new(1, 0, 1, 0)
+                            lbl.BackgroundTransparency = 1
+                            lbl.Text = f.Name .. " " .. dist .. "m"
+                            lbl.TextColor3 = Color3.fromRGB(255, 220, 0)
+                            lbl.TextStrokeTransparency = 0
+                            lbl.Font = Enum.Font.GothamBold
+                            lbl.TextSize = 11
                             lbl.Parent = bg
                             table.insert(espList, bg)
                         end
@@ -712,8 +878,8 @@ task.spawn(function()
                 end
             end
         end)
-        task.wait(1)
+        task.wait(0.8)
     end
 end)
 
-log("loaded — v2.1 ready")
+log("loaded — v3.0 full")
